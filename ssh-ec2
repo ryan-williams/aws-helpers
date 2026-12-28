@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+
+set -e
+
+# Function to check if argument looks like an instance ID
+is_instance_id() {
+  [[ "$1" =~ ^i-[0-9a-f]+$ ]]
+}
+
+# Function to get hostname for instance ID
+get_instance_hostname() {
+  local instance_id="$1"
+  aws ec2 describe-instances --instance-ids "$instance_id" \
+    --query 'Reservations[0].Instances[0].PublicDnsName' \
+    --output text
+}
+
+# Parse arguments
+if [ $# -eq 0 ]; then
+  echo "Usage: $0 [ssh args...] <host> [<instance-id|hostname>]" >&2
+  echo "  If last arg is instance ID (i-xxx), fetch hostname from AWS" >&2
+  echo "  Otherwise use it as hostname override" >&2
+  exit 1
+fi
+
+# Check if we have at least a host
+if [ $# -eq 1 ]; then
+  # Just ssh to the host normally
+  exec ssh "$1"
+fi
+
+# Get the last argument
+last_arg="${@: -1}"
+set -- "${@:1:$#-1}"
+
+# Get the host (now the last arg after removing the original last)
+host="${@: -1}"
+ssh_args=("${@:1:$#-1}")
+
+# Determine the hostname
+if is_instance_id "$last_arg"; then
+  # It's an instance ID, fetch the hostname
+  echo "Fetching hostname for instance $last_arg..." >&2
+  hostname=$(get_instance_hostname "$last_arg")
+  if [ -z "$hostname" ] || [ "$hostname" = "None" ]; then
+    echo "Error: Could not get hostname for instance $last_arg" >&2
+    exit 1
+  fi
+  echo "Instance $last_arg hostname: $hostname" >&2
+else
+  # Use it as a direct hostname override
+  hostname="$last_arg"
+fi
+
+# Build and run SSH command
+cmd=(ssh "${ssh_args[@]}" "$host" -o "HostName=$hostname")
+echo "Running: ${cmd[*]}" >&2
+exec "${cmd[@]}"
